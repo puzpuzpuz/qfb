@@ -84,7 +84,8 @@ What `qfb build` does, in order:
 6. **Opens a PR** for the branch if none is open (disable with `--no-pr`). It pushes only the exact
    commit the final review accepted, from a clean tree, and refuses PR text containing deny-listed
    terms. The approving review is posted on the PR as a comment (once per accepted commit; never
-   when it contains a deny-listed term). Because a PR needs commits, `build` uses commit checkpoints unless you pass `--no-pr`.
+   when it contains a deny-listed term), without its **Deferred** findings: those are defects the
+   review let the change ship with, listed on completion for you to file privately. Because a PR needs commits, `build` uses commit checkpoints unless you pass `--no-pr`.
 
 While it runs, `build` shows a **self-refreshing compact progress view** — a
 phase bar (implementation ▸ hardening ▸ review/fix), per-step markers
@@ -218,7 +219,7 @@ An agent's `DONE` is a **claim, not a result** — it is only an input to the ga
 | `qfb clean RUN_ID [--yes]` | Permanently delete a run's state-store records and its artifact directory (manifest, transcripts, Pi session files, test logs, reports, patches). Asks for confirmation unless `--yes`. Refuses while a controller or session is still live; never touches the checkout or its commits. |
 
 Flags: `--commit` (commit-checkpoint policy instead of snapshot-only), `--strict` (resolve all
-actionable findings, not just Critical), `--level N` (review level 0–3, default 2; anything else is
+actionable findings — Deferred, Moderate and Minor too — not just Blocking), `--level N` (review level 0–3, default 2; anything else is
 rejected), `--deny` (the confidentiality deny-list; terms match regardless of case and separators,
 including inside identifiers: `trade_events` also catches `testTradeEventsOoo`).
 

@@ -66,7 +66,9 @@ function parseFindings(value: unknown): Finding[] {
     }
     seen.add(o.id);
     if (!severity) {
-      throw new AmbiguousReportError(`finding[${i}] has unrecognized severity: ${JSON.stringify(o.severity)}`);
+      throw new AmbiguousReportError(
+        `finding[${i}] has unrecognized severity: ${JSON.stringify(o.severity)} (expected Blocking, Deferred, Moderate, Minor or Adjacent)`,
+      );
     }
     return {
       id: o.id,
@@ -103,10 +105,19 @@ function normalizeVerdict(v: unknown): VerdictName | null {
   return null;
 }
 
+/**
+ * A finding's severity is the report section that lists it: Blocking,
+ * Deferred, Moderate, Minor or Adjacent. review-pr calls a Deferred finding a
+ * Critical one rated below --block-at, so any label naming "deferred"
+ * ("Critical (deferred)") is Deferred: it never blocks. "Critical", the
+ * label of reports from before review-pr rated risk, is Blocking.
+ */
 function normalizeSeverity(v: unknown): SeverityName | null {
   if (typeof v !== "string") return null;
-  const s = v.trim().toLowerCase();
-  if (s === "critical") return Severity.CRITICAL;
+  const words = v.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  if (words.includes("deferred")) return Severity.DEFERRED;
+  const s = words.join(" ");
+  if (s === "critical" || s === "blocking" || s === "blocker") return Severity.CRITICAL;
   if (s === "moderate" || s === "major") return Severity.MODERATE;
   if (s === "minor" || s === "low") return Severity.MINOR;
   if (s === "adjacent") return Severity.ADJACENT;
@@ -115,18 +126,26 @@ function normalizeSeverity(v: unknown): SeverityName | null {
 
 /**
  * Select actionable findings for fix-pr per the acceptance policy (Section 8).
- * Default: admitted Critical only. Strict: Critical + Moderate + Minor.
- * Adjacent findings are never automatically authorized.
+ * Default: admitted Blocking (Critical) only. Strict: also Deferred, Moderate
+ * and Minor. Adjacent findings are never automatically authorized.
  */
 export function selectActionableFindings(report: ReviewReport, strict: boolean): Finding[] {
   return report.findings.filter((f) => {
     if (f.severity === Severity.ADJACENT) return false;
     if (f.severity === Severity.CRITICAL) return true;
-    return strict && (f.severity === Severity.MODERATE || f.severity === Severity.MINOR);
+    return strict;
   });
 }
 
-/** Default acceptance: no admitted Critical findings and a passing test gate. */
+/**
+ * The Deferred findings: real defects the review let the change ship with.
+ * Each must be filed privately, and kept out of the PR and its comments.
+ */
+export function deferredFindings(report: ReviewReport): Finding[] {
+  return report.findings.filter((f) => f.severity === Severity.DEFERRED);
+}
+
+/** Default acceptance: no admitted Blocking (Critical) findings and a passing test gate. */
 export function isAcceptable(report: ReviewReport, strict: boolean): boolean {
   if (!report.testGatePassed) return false;
   if (report.verdict === Verdict.NEEDS_DISCUSSION) return false;

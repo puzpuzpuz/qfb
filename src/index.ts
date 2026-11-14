@@ -17,7 +17,8 @@ import type { StepView } from "./progress.ts";
 import { dbPath, artifactRoot, stateDir } from "./paths.ts";
 import { drive } from "./drive.ts";
 import type { ContinueOptions, IO } from "./drive.ts";
-import { explain, q, renderStatus } from "./explain.ts";
+import { explain, q, renderStatus, renderDeferred } from "./explain.ts";
+import { parseReviewReport, deferredFindings } from "./report.ts";
 import type { StatusView } from "./explain.ts";
 
 interface Args {
@@ -434,6 +435,7 @@ async function finishRun(ctl: Controller, runId: string): Promise<number> {
   const out = (s: string) => process.stdout.write(s + "\n");
   out("");
   printStatus(ctl, runId);
+  printDeferred(ctl, runId);
   const st = ctl.status(runId);
   const opts = ctl.buildOptions(runId);
   if (opts?.pr) {
@@ -468,6 +470,20 @@ async function finishRun(ctl: Controller, runId: string): Promise<number> {
   }
   out(`\n\u2713 Feature complete: ${runId}`);
   return 0;
+}
+
+/** List the accepted review's Deferred findings, which must be filed privately. */
+function printDeferred(ctl: Controller, runId: string): void {
+  const review = ctl.acceptedReview(runId);
+  if (!review) return;
+  let ids: string[];
+  try {
+    ids = deferredFindings(parseReviewReport(readFileSync(review.reportPath, "utf8"))).map((f) => f.id);
+  } catch {
+    return; // The report was parsed when the review was accepted; nothing more to say here.
+  }
+  const lines = renderDeferred(ids, review.reportPath);
+  if (lines.length > 0) process.stdout.write(["", ...lines].join("\n") + "\n");
 }
 
 /**

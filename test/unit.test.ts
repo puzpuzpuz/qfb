@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Git, GitError } from "../src/git.ts";
 import { extractPlan } from "../src/plan.ts";
-import { parseReviewReport, selectActionableFindings, isAcceptable, AmbiguousReportError } from "../src/report.ts";
+import { parseReviewReport, selectActionableFindings, isAcceptable, deferredFindings, AmbiguousReportError } from "../src/report.ts";
 import { detectNoProgress, findingIdentity } from "../src/identity.ts";
 import { scanForDenyTerms } from "../src/confidentiality.ts";
 import { canTransition, assertTransition, resumeTarget } from "../src/stateMachine.ts";
@@ -14,6 +14,7 @@ import { checkArtifact, confidentialityFailures, mechanicalGate, validateArtifac
 import type { GateInput } from "../src/gating.ts";
 import { DEFAULT_CONFIG, State, validateConfig } from "../src/types.ts";
 import { regressionKey } from "../src/controller.ts";
+import { renderDeferred } from "../src/explain.ts";
 import type { AddedContent, GitSnapshot, TaskArtifact, UnscannableFile, VerifiedTest } from "../src/types.ts";
 
 const snap = (over: Partial<GitSnapshot> = {}): GitSnapshot => ({
@@ -135,6 +136,47 @@ test("report: an approval with an admitted Critical finding is still not accepta
     { id: "C1", severity: "critical", location: "A.java:1", evidence: "npe" },
   ] }) + "\n```";
   assert.equal(isAcceptable(parseReviewReport(raw), false), false);
+});
+
+test("report: Deferred findings ship with the change; strict fixes them, Blocking always blocks", () => {
+  const rep = parseReviewReport("```qfb-review\n" + JSON.stringify({ verdict: "approve with comments", testGatePassed: true, findings: [
+    { id: "D1", severity: "Deferred", location: "A.java:1", evidence: "Medium risk" },
+    { id: "D2", severity: "Critical (deferred)", location: "A.java:2", evidence: "Low risk" },
+    { id: "M1", severity: "Moderate", location: "B.java:2", evidence: "x" },
+    { id: "MI1", severity: "Minor", location: "C.java:3", evidence: "y" },
+    { id: "A1", severity: "Adjacent", location: "D.java", evidence: "z" },
+  ] }) + "\n```");
+  assert.deepEqual(rep.findings.map((f) => f.severity), ["deferred", "deferred", "moderate", "minor", "adjacent"]);
+  assert.deepEqual(deferredFindings(rep).map((f) => f.id), ["D1", "D2"]);
+  assert.deepEqual(selectActionableFindings(rep, false), []);
+  assert.equal(isAcceptable(rep, false), true);
+  assert.deepEqual(selectActionableFindings(rep, true).map((f) => f.id), ["D1", "D2", "M1", "MI1"]);
+  assert.equal(isAcceptable(rep, true), false);
+
+  // "Blocking" (the report section) and "Critical" (older reports) both block.
+  for (const severity of ["Blocking", "blocker", "critical", "CRITICAL"]) {
+    const blocking = parseReviewReport("```qfb-review\n" + JSON.stringify({ verdict: "request changes", testGatePassed: true, findings: [
+      { id: "B1", severity, location: "A.java:1", evidence: "npe" },
+    ] }) + "\n```");
+    assert.equal(blocking.findings[0]!.severity, "critical", severity);
+    assert.deepEqual(selectActionableFindings(blocking, false).map((f) => f.id), ["B1"], severity);
+  }
+
+  // An unknown severity still pauses, and says what QFB reads.
+  assert.throws(
+    () => parseReviewReport("```qfb-review\n" + JSON.stringify({ verdict: "approve", testGatePassed: true, findings: [
+      { id: "X1", severity: "Urgent", location: "A.java:1", evidence: "?" },
+    ] }) + "\n```"),
+    /unrecognized severity: "Urgent" \(expected Blocking, Deferred, Moderate, Minor or Adjacent\)/,
+  );
+});
+
+test("renderDeferred lists the Deferred findings to file privately, and nothing when there are none", () => {
+  assert.deepEqual(renderDeferred([], "/a/review-6.json.report.md"), []);
+  const text = renderDeferred(["D1", "D2"], "/a/review-6.json.report.md").join("\n");
+  assert.match(text, /deferred 2 defect\(s\): D1, D2\./);
+  assert.match(text, /questdb\/questdb-enterprise, labels bug and deferred/);
+  assert.match(text, /the "Deferred" section of \/a\/review-6\.json\.report\.md/);
 });
 
 test("report: ambiguous surface pauses (throws)", () => {

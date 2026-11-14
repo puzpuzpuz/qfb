@@ -59,8 +59,15 @@ export const Verdict = {
 
 export type VerdictName = (typeof Verdict)[keyof typeof Verdict];
 
+/**
+ * Finding severity, as the report section that lists it. CRITICAL is a
+ * Blocking finding. DEFERRED is a Critical-severity defect that review-pr rated
+ * below its --block-at risk tier: the change ships with it, and it is filed
+ * privately, never in public.
+ */
 export const Severity = {
   CRITICAL: "critical",
+  DEFERRED: "deferred",
   MODERATE: "moderate",
   MINOR: "minor",
   ADJACENT: "adjacent",

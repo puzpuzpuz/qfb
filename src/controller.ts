@@ -2327,6 +2327,8 @@ export class Controller {
       `The report MUST contain exactly ONE machine-readable fenced \`\`\`qfb-review JSON block (never quote or`,
       `repeat it) with {verdict, testGatePassed, findings:[{id,severity,location,evidence}]}; finding ids must be unique.`,
       `verdict is the report's verdict: "approve", "approve with comments", "request changes" or "needs discussion".`,
+      `severity is the report section that lists the finding: "Blocking", "Deferred", "Moderate", "Minor" or "Adjacent"`,
+      `(a Critical finding rated below --block-at is "Deferred", not "Blocking").`,
       `Write a typed JSON TaskArtifact (status DONE) to ${artifactPath}.`,
       ...Controller.identity(run.id, "review", "review"),
     ].join("\n");

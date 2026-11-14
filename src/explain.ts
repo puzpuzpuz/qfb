@@ -127,7 +127,7 @@ export function explain(run: RunFacts, b: Blocker | null): Explanation {
         details: [b.detail, ...(b.reportPath ? [`Report: ${b.reportPath}`] : [])],
         actions: [
           ...(b.reportPath
-            ? [`To keep this review instead of running another, fix its qfb-review block by hand (exactly one block; verdict approve, request changes or needs discussion)`]
+            ? [`To keep this review instead of running another, fix its qfb-review block by hand (exactly one block; verdict approve, request changes or needs discussion; each finding's severity Blocking, Deferred, Moderate, Minor or Adjacent)`]
             : []),
           `Continue: ${cont}  (reads the review's result again; only if it still cannot be used, or the checkout changed, a fresh review runs)`,
         ],
@@ -229,6 +229,20 @@ export function renderStatus(st: StatusView, why: Explanation | null): string[] 
   if (st.pendingRequests.length) out.push(`  requested  ${st.pendingRequests.join(", ")}`);
   if (why) out.push("", ...renderExplanation(why));
   return out;
+}
+
+/**
+ * The Deferred findings of the accepted review, for the operator only: the
+ * change ships with them, so each is filed privately, never on the PR.
+ */
+export function renderDeferred(ids: string[], reportPath: string): string[] {
+  if (ids.length === 0) return [];
+  return [
+    `\u26a0 The accepted review deferred ${ids.length} defect(s): ${ids.join(", ")}.`,
+    `  The change ships with them. File each privately (questdb/questdb-enterprise, labels bug and deferred);`,
+    `  keep them out of the PR, its comments and anything else public. QFB withholds them from the review it posts.`,
+    `  Details: the "Deferred" section of ${reportPath}`,
+  ];
 }
 
 export function renderExplanation(why: Explanation): string[] {

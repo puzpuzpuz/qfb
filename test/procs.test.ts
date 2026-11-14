@@ -230,6 +230,77 @@ test("postReviewComment posts the approving review, without its qfb-review block
   assert.match(failed.reason, /gh pr comment failed/);
 });
 
+const DEFERRED_REPORT = [
+  "Reviewing local range `a..` at level 2.",
+  "",
+  "## Blocking",
+  "",
+  "None.",
+  "",
+  "## Deferred (ship with them; file privately)",
+  "",
+  "### D1. Parallel join filters fail LIMIT queries",
+  "",
+  "- **Trigger:** SECRET-TRIGGER-1",
+  "",
+  "```sql",
+  "## not a heading: SECRET-IN-FENCE",
+  "```",
+  "",
+  "#### D1 detail",
+  "",
+  "SECRET-DETAIL",
+  "",
+  "### D2. Paged reads join whole frames",
+  "",
+  "- **Trigger:** SECRET-TRIGGER-2",
+  "",
+  "## Moderate",
+  "",
+  "### M1. Hidden classes defined eagerly",
+  "",
+  "## Summary",
+  "",
+  "- **Verdict: approve with comments.**",
+  "",
+  "```qfb-review",
+  JSON.stringify({ verdict: "approve with comments", testGatePassed: true, findings: [
+    { id: "D1", severity: "Deferred", location: "A.java:1", evidence: "SECRET-EVIDENCE-1" },
+    { id: "D2", severity: "Deferred", location: "B.java:2", evidence: "SECRET-EVIDENCE-2" },
+    { id: "M1", severity: "Moderate", location: "C.java:3", evidence: "m" },
+  ] }),
+  "```",
+  "",
+].join("\n");
+
+test("reviewCommentBody withholds the Deferred findings, which must stay private", () => {
+  const body = reviewCommentBody("run-1", { iteration: 6, reportPath: "/r", head: "abc" }, DEFERRED_REPORT);
+  assert.match(body, /^### QFB review: approve with comments\n/);
+  assert.doesNotMatch(body, /Deferred|D1\.|D2\.|SECRET/);
+  assert.match(body, /## Blocking\n\nNone\.\n\n## Moderate\n\n### M1\. Hidden classes defined eagerly\n\n## Summary\n[\s\S]*Verdict: approve with comments/);
+  // A report with no Deferred section is unchanged.
+  assert.match(reviewCommentBody("run-1", { iteration: 1, reportPath: "/r", head: "abc" }, REVIEW_REPORT), /Looks good\.\n\n- \*\*Verdict/);
+});
+
+test("postReviewComment posts nothing when Deferred findings have no section it can withhold", () => {
+  const d = tmp();
+  const reportPath = join(d, "review-6.json.report.md");
+  writeFileSync(reportPath, DEFERRED_REPORT.replace("## Deferred (ship with them; file privately)", "## Shipping with"));
+  const bodyFile = join(d, "gh-body");
+  fakeBin(tmp(), "gh", `cat > ${bodyFile}`);
+  const r = postReviewComment(d, "https://example.test/pr/7", "run-1", { iteration: 6, reportPath, head: "abc" }, []);
+  assert.deepEqual([r.posted, r.retryable], [false, false]);
+  assert.match(r.reason, /lists 2 Deferred finding\(s\), which must stay private, but the report has no "Deferred" section/);
+  assert.match(r.reason, /review-6\.json\.report\.md/);
+  assert.throws(() => readFileSync(bodyFile), "gh is never called");
+
+  // With the section in place, the comment goes out without it.
+  writeFileSync(reportPath, DEFERRED_REPORT);
+  const ok = postReviewComment(d, "https://example.test/pr/7", "run-1", { iteration: 6, reportPath, head: "abc" }, []);
+  assert.equal(ok.posted, true);
+  assert.doesNotMatch(readFileSync(bodyFile, "utf8"), /SECRET|Deferred/);
+});
+
 test("reviewCommentBody keeps a long report under GitHub's comment limit", () => {
   const raw = "# Review\n\n" + "x".repeat(100_000) + "\n\n" + REVIEW_REPORT;
   const body = reviewCommentBody("run-1", { iteration: 1, reportPath: "/r", head: "abc" }, raw);

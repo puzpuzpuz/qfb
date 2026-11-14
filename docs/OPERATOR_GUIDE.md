@@ -100,7 +100,8 @@ qfb init --repo /path/to/questdb \
   requires a clean checkout at init (so nothing inherited is swept in), keeps deny-listed terms out
   of commit messages, and never pushes (except `build`'s final PR step), rebases, or touches PR
   metadata.
-- `--strict` makes the review loop resolve all actionable findings, not just Critical.
+- `--strict` makes the review loop resolve all actionable findings, not just Blocking ones:
+  Deferred, Moderate and Minor findings go to `fix-pr` too. Adjacent findings never do.
 - `--level` sets the `review-pr` level (0–3, default 2; use 3 for especially risky changes).
 
 ## 3. Review & approve the plan
@@ -255,8 +256,9 @@ QFB terminates the session it launched before exiting. Retry budgets persist acr
   (see §6).
 - An artifact that does not belong to its session (wrong `runId`, `stepId`, or `kind`, or a
   `createdAt` before the session started) → treated as no artifact, with the reason recorded.
-- A review report with **zero or several** `qfb-review` blocks, duplicate finding IDs, or a verdict
-  that is not an approve, request-changes, or needs-discussion wording, or no report at all →
+- A review report with **zero or several** `qfb-review` blocks, duplicate finding IDs, a verdict
+  that is not an approve, request-changes, or needs-discussion wording, a finding severity other
+  than Blocking (or Critical), Deferred, Moderate, Minor or Adjacent, or no report at all →
   paused. The review's result is kept: `qfb continue` (in a terminal, after asking) reads it again,
   so a report you fixed by hand, or a QFB upgrade that reads it, costs no new review. Only if it
   still cannot be used, or the checkout changed since, does a fresh review run.
@@ -271,6 +273,12 @@ review on it as a comment, nothing else. If a PR is already open for the branch,
 accepted commit (never forced), so the PR is not left behind. The review comment is the full
 `review-pr` report (without its `qfb-review` block), posted once per PR and accepted commit; it is
 not posted if it contains a deny-listed term, and a failed post is retried by `qfb continue RUN_ID`.
+
+The comment never carries the review's **Deferred** findings. `review-pr` files a Critical defect
+whose risk it rates below `--block-at` as Deferred: the change ships with it, and it must stay out of
+the PR and everything else public. QFB drops the report's Deferred section from the comment, posts
+nothing if it cannot find that section, and lists the Deferred finding IDs on completion so you can
+file each privately (`questdb/questdb-enterprise`, labels `bug` and `deferred`).
 
 ## Cleaning up
 

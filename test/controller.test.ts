@@ -383,6 +383,28 @@ test("an 'approve with comments' review completes the run and is the accepted re
   assert.equal(h.controller.reviewPosted(runId, "https://example.test/pr/2"), false);
 });
 
+test("Deferred findings ship by default; --strict fixes them", async () => {
+  const deferred = { verdict: "approve with comments", testGatePassed: true, findings: [
+    { id: "D1", severity: "Deferred", location: "A.java:1", evidence: "Medium risk" },
+    { id: "M1", severity: "Moderate", location: "B.java:2", evidence: "x" },
+  ] };
+  const h = makeHarness(THREE_STEP_DESIGN, [implDone("S1"), implDone("S2"), implDone("S3"), ...HAPPY_HARDENING, review(deferred)]);
+  const runId = start(h);
+  assert.equal(await h.controller.run(runId), "COMPLETED");
+  assert.equal(h.controller.acceptedReview(runId)!.iteration, 1);
+  const prompt = h.pi.launches.find((l) => l.sessionId.includes("-review-"))!.prompt;
+  assert.match(prompt, /severity is the report section that lists the finding: "Blocking", "Deferred", "Moderate", "Minor" or "Adjacent"/);
+
+  const s = makeHarness(THREE_STEP_DESIGN, [
+    implDone("S1"), implDone("S2"), implDone("S3"), ...HAPPY_HARDENING, review(deferred), fix("Clean"), review(APPROVED),
+  ]);
+  const strict = start(s, { strictReviewPolicy: true });
+  assert.equal(await s.controller.run(strict), "COMPLETED");
+  const fixPrompt = s.pi.launches.find((l) => l.sessionId.includes("-fix-"))!.prompt;
+  assert.match(fixPrompt, /D1/);
+  assert.match(fixPrompt, /M1/);
+});
+
 test("review that is unacceptable with no actionable findings pauses for a human", async () => {
   const h = makeHarness(THREE_STEP_DESIGN, [
     implDone("S1"), implDone("S2"), implDone("S3"), ...HAPPY_HARDENING,

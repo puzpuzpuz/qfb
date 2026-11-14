@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { scanForDenyTerms } from "./confidentiality.ts";
-import { parseReviewReport } from "./report.ts";
+import { parseReviewReport, deferredFindings } from "./report.ts";
 import type { GitLike, AcceptedCandidate, AcceptedReview } from "./controller.ts";
 
 export interface PrResult {
@@ -110,22 +110,66 @@ export function openPrIfNone(repoPath: string, git: Pick<GitLike, "branch" | "he
 /** GitHub rejects comments over 65,536 characters; keep clear of it. */
 const MAX_COMMENT = 60_000;
 
+/** The report must not go public as it is; nothing is posted. */
+export class PrivateReportError extends Error {}
+
+/**
+ * The report without its Deferred sections, and how many it had. A section
+ * runs from its heading ("## Deferred (ship with them; file privately)") to
+ * the next heading of the same or a higher level, outside code fences.
+ */
+export function withoutDeferredSections(report: string): { text: string; removed: number } {
+  const kept: string[] = [];
+  let removed = 0;
+  let skipLevel = 0; // heading level of the section being dropped; 0 = keeping
+  let fence: string | null = null;
+  for (const line of report.split("\n")) {
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (f && f[1]![0] === fence[0] && f[1]!.length >= fence.length && line.trim() === f[1]) fence = null;
+    } else if (f) {
+      fence = f[1]!;
+    } else {
+      const h = /^ {0,3}(#{1,6})[ \t]+(.*)$/.exec(line);
+      if (h && (skipLevel === 0 || h[1]!.length <= skipLevel)) {
+        skipLevel = /^\W*deferred\b/i.test(h[2]!) ? h[1]!.length : 0;
+        if (skipLevel) removed++;
+      }
+    }
+    if (skipLevel === 0) kept.push(line);
+  }
+  return { text: kept.join("\n"), removed };
+}
+
 /**
  * The PR comment for the approving review: a header naming the run and the
  * reviewed commit, then the report itself, without its qfb-review block (the
- * machine-readable copy of what the report already says).
+ * machine-readable copy of what the report already says) and without its
+ * Deferred findings: review-pr keeps those out of everything public, PR
+ * comments included, so they are filed privately instead. Throws
+ * PrivateReportError when the review lists Deferred findings but the report
+ * has no Deferred section to withhold.
  */
 export function reviewCommentBody(runId: string, review: AcceptedReview, raw: string): string {
   let label = "approve";
+  let deferred = 0;
   try {
-    label = parseReviewReport(raw).verdictLabel;
+    const parsed = parseReviewReport(raw);
+    label = parsed.verdictLabel;
+    deferred = deferredFindings(parsed).length;
   } catch {
     // The report was parsed when the review was accepted; keep the generic label.
   }
   const header =
     `### QFB review: ${label}\n\n` +
     `Final review (iteration ${review.iteration}) of \`${review.head.slice(0, 12)}\` by QFB run \`${runId}\`.\n\n---\n\n`;
-  let report = raw.replace(/```qfb-review[ \t]*\r?\n[\s\S]*?```[ \t]*\r?\n?/g, "").trim();
+  const withheld = withoutDeferredSections(raw.replace(/```qfb-review[ \t]*\r?\n[\s\S]*?```[ \t]*\r?\n?/g, ""));
+  if (deferred > 0 && withheld.removed === 0) {
+    throw new PrivateReportError(
+      `the review lists ${deferred} Deferred finding(s), which must stay private, but the report has no "Deferred" section QFB can withhold`,
+    );
+  }
+  let report = withheld.text.trim();
   const room = MAX_COMMENT - header.length;
   if (report.length > room) {
     const note = `\n\n_(Truncated; the full report is in QFB's artifacts for run \`${runId}\`.)_`;
@@ -152,7 +196,13 @@ export function postReviewComment(repoPath: string, prUrl: string, runId: string
   } catch (e) {
     return { posted: false, retryable: true, reason: `cannot read the review report ${review.reportPath}: ${(e as Error).message}` };
   }
-  const body = reviewCommentBody(runId, review, raw);
+  let body: string;
+  try {
+    body = reviewCommentBody(runId, review, raw);
+  } catch (e) {
+    if (!(e instanceof PrivateReportError)) throw e;
+    return { posted: false, retryable: false, reason: `${e.message}; not posted (report: ${review.reportPath})` };
+  }
   const leaks = scanForDenyTerms(body, denyList);
   if (leaks.length > 0) {
     return {
